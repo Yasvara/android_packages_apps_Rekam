@@ -107,6 +107,7 @@
         <receiver
             android:name=".recovery.BootReceiver"
             android:process=":engine"
+            android:enabled="false"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

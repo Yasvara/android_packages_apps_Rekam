@@ -32,6 +32,7 @@ import org.yasvara.rekam.core.InterfaceSettings
 import org.yasvara.rekam.core.MeterReader
 import org.yasvara.rekam.core.scene.Canvas
 import org.yasvara.rekam.core.scene.Collection
+import org.yasvara.rekam.recovery.BootReceiver
 import org.yasvara.rekam.ui.Notifications
 import org.yasvara.rekam.ui.summary
 
@@ -136,6 +137,7 @@ class RekamService : Service() {
             session = s
             Engine.liveUri = null
             if (s.start()) {
+                BootReceiver.setEnabled(this, true)
                 Engine.liveUri = s.uri
                 routePreview()
                 publishTimer(s.sinceMs())
@@ -169,6 +171,7 @@ class RekamService : Service() {
         publishTimer(0L)
         publishCaptureRule()
         Engine.liveUri = null
+        BootReceiver.setEnabled(this, false)
         ctl.removeCallbacksAndMessages(TICK_TOKEN)
         stopForeground(STOP_FOREGROUND_REMOVE)
         if (error != null) Log.w(TAG, "session ended: $error")

@@ -2,7 +2,7 @@
  * SPDX-FileCopyrightText: The Yasvara Project
  * SPDX-License-Identifier: Apache-2.0
  */
-package org.yasvara.rekam.ui
+package org.yasvara.rekam.controls
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
@@ -57,7 +57,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import org.yasvara.rekam.AudioSource
-import org.yasvara.rekam.R
+import org.yasvara.rekam.controls.R
 import org.yasvara.rekam.client.RekamClient
 import org.yasvara.rekam.core.Ballistics
 

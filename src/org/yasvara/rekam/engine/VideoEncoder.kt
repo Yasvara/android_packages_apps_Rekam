@@ -89,6 +89,14 @@ internal class VideoEncoder(
         })
     }
 
+    fun setBitrate(bps: Int) = runCatching {
+        codec.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bps) })
+    }
+
+    fun requestKeyFrame() = runCatching {
+        codec.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) })
+    }
+
     /** Flushes the last frames out; the producer (VirtualDisplay) must already be detached. */
     fun stop() {
         runCatching { codec.signalEndOfInputStream() }

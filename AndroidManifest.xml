@@ -28,6 +28,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- The controller is an overlay: an activity on top would pause the game. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.SYSTEM_APPLICATION_OVERLAY" />
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:label="@string/app_name"
@@ -40,7 +47,7 @@
             android:process=":engine"
             android:exported="true"
             android:permission="org.yasvara.rekam.permission.CONTROL"
-            android:foregroundServiceType="mediaProjection|microphone">
+            android:foregroundServiceType="mediaProjection|microphone|camera">
             <intent-filter>
                 <action android:name="org.yasvara.rekam.BIND" />
                 <action android:name="org.yasvara.rekam.START" />
@@ -62,17 +69,40 @@
                 android:value="true" />
         </service>
 
+        <!-- The chip opens it through the tile-preferences action, without any activity. -->
+        <service
+            android:name=".ui.ControllerService"
+            android:exported="true"
+            android:permission="android.permission.STATUS_BAR_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
+            </intent-filter>
+        </service>
+
         <activity
-            android:name=".ui.StartSheetActivity"
+            android:name=".ui.ControllerActivity"
             android:exported="true"
             android:excludeFromRecents="true"
+            android:noHistory="true"
             android:taskAffinity=""
-            android:launchMode="singleTask"
-            android:theme="@style/Theme.Rekam.Sheet">
+            android:theme="@android:style/Theme.NoDisplay">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
             </intent-filter>
         </activity>
+
+        <!-- An overlay too: a game keeps running behind the editor and shows in its preview. -->
+        <service
+            android:name=".ui.StudioService"
+            android:exported="true"
+            android:permission="org.yasvara.rekam.permission.CONTROL" />
+
+        <activity
+            android:name=".ui.PickerActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Rekam.Clear" />
 
         <receiver
             android:name=".recovery.BootReceiver"

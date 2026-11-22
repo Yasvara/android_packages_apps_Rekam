@@ -1,4 +1,4 @@
-// Device probes for SPEC-0020 M0. Platform-signed so a plain `adb install` gets the
+// Device probes. Platform-signed so a plain `adb install` gets the
 // signature permissions and hidden APIs; never shipped in the ROM.
 android_test {
     name: "RekamProbe",

@@ -7,6 +7,8 @@ package org.yasvara.rekam.engine
 import android.content.Context
 import org.yasvara.rekam.AudioSource
 import org.yasvara.rekam.RecordRequest
+import org.yasvara.rekam.core.InterfaceSettings
+import org.yasvara.rekam.core.stream.StreamTarget
 
 /**
  * What the engine remembers across recordings: each strip's fader, filters and mute (by
@@ -61,8 +63,13 @@ internal class MixerSettings(context: Context) {
         audioKbps = prefs.getInt("last/audioKbps", audioKbps)
     }
 
-    fun setLast(r: RecordRequest) = prefs.edit()
-        .putBoolean("muted/${AudioGraph.ID_MIC}", !r.mic)
+    fun setLast(r: RecordRequest) {
+        setMuted(AudioGraph.ID_MIC, !r.mic)
+        setDefaults(r)
+    }
+
+    /** Stores [r]'s quality; the microphone keeps its state. */
+    fun setDefaults(r: RecordRequest) = prefs.edit()
         .putInt("last/preset", r.preset)
         .putInt("last/videoCodec", r.videoCodec)
         .putInt("last/rateControl", r.rateControl)
@@ -80,9 +87,32 @@ internal class MixerSettings(context: Context) {
         it.taskId = r.taskId
     }
 
+    fun interfaceSettings() = InterfaceSettings.unpack(prefs.getInt("interface", 0))
+
+    fun setInterface(packed: Int) = prefs.edit().putInt("interface", InterfaceSettings.unpack(packed).pack()).apply()
+
+    fun streamTarget() = StreamTarget(
+        url = prefs.getString("stream/url", "") ?: "",
+        key = prefs.getString("stream/key", "") ?: "",
+        kbps = prefs.getInt("stream/kbps", StreamTarget.DEFAULT_KBPS),
+        shortSide = prefs.getInt("stream/shortSide", 1080),
+        fps = prefs.getInt("stream/fps", 60),
+    )
+
+    /** A null [key] keeps the saved one. */
+    fun setStreamTarget(url: String, key: String?, kbps: Int, shortSide: Int, fps: Int) {
+        prefs.edit().putString("stream/url", url.trim().take(MAX_URL))
+            .apply { if (key != null) putString("stream/key", key.trim().take(MAX_URL)) }
+            .putInt("stream/kbps", kbps.coerceIn(StreamTarget.MIN_KBPS, StreamTarget.MAX_KBPS))
+            .putInt("stream/shortSide", shortSide)
+            .putInt("stream/fps", fps)
+            .apply()
+    }
+
     private fun Float.finite(default: Float) = if (isFinite()) this else default
 
     companion object {
+        private const val MAX_URL = 1024
         const val MIN_DB = -60f
         const val MAX_BOOST_DB = 30f
     }

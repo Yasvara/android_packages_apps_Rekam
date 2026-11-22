@@ -17,6 +17,25 @@ java_library {
     sdk_version: "system_current",
 }
 
+// The one controller UI, hosted by Rekam's panel and by the Pentas sidebar.
+android_library {
+    name: "rekam-controls",
+    srcs: ["controls/src/**/*.kt"],
+    resource_dirs: ["controls/res"],
+    manifest: "controls/AndroidManifest.xml",
+    platform_apis: true,
+    static_libs: [
+        "rekam-client",
+        "androidx.activity_activity-compose",
+        "androidx.compose.foundation_foundation",
+        "androidx.compose.material3_material3",
+        "androidx.compose.runtime_runtime",
+        "androidx.compose.ui_ui",
+        "androidx.core_core-ktx",
+        "kotlinx-coroutines-android",
+    ],
+}
+
 android_app {
     name: "Rekam",
     srcs: ["src/**/*.kt"],
@@ -27,14 +46,9 @@ android_app {
     system_ext_specific: true,
     certificate: "platform",
     static_libs: [
-        "rekam-client",
-        "androidx.activity_activity-compose",
-        "androidx.compose.foundation_foundation",
-        "androidx.compose.material3_material3",
+        "rekam-controls",
+        // Soong turns the Compose compiler on for modules that name the runtime themselves.
         "androidx.compose.runtime_runtime",
-        "androidx.compose.ui_ui",
-        "androidx.core_core-ktx",
-        "kotlinx-coroutines-android",
     ],
     jni_libs: ["librekam_jni"],
     use_embedded_native_libs: true,

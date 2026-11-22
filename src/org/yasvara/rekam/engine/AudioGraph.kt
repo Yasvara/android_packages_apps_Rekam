@@ -67,6 +67,10 @@ internal class AudioGraph(
     private val am = context.getSystemService(AudioManager::class.java)
     /** Mutes for this recording only (single app: every other strip), not the user's own. */
     private val sessionMutes = HashSet<String>()
+    /** Mutes of the scene on air, over the user's own strips; Rekam's own music is left alone. */
+    private var sceneMic = false
+    private var sceneGame = false
+    private val ownId = appId(context.packageName)
     /** The app a single-app recording is about: it always has a strip; later ones start muted. */
     private var focusPkg: String? = null
     @Volatile private var sink: Sink? = null
@@ -97,7 +101,7 @@ internal class AudioGraph(
         get() = (listOfNotNull(strips[SourcePlan.DESKTOP]) +
             (SourcePlan.FIRST_APP_SLOT until SLOTS).mapNotNull { strips[it] } +
             listOfNotNull(strips[SourcePlan.MIC], masterStrip))
-            .map { s -> source(s.id, s.kind, s.slot).also { it.packageName = s.packageName; it.copyFrom(s); it.muted = s.muted || s.id in sessionMutes } }
+            .map { s -> source(s.id, s.kind, s.slot).also { it.packageName = s.packageName; it.copyFrom(s); it.muted = silenced(s) } }
 
     /** Mic/Aux is open (unmuted): a recording needs the microphone foreground type. */
     val micOpen: Boolean get() = captures[SourcePlan.MIC] != null
@@ -174,9 +178,18 @@ internal class AudioGraph(
         sessionMutes.clear()
         if (pkg != null) {
             sessionMutes += strips.filterNotNull()
-                .filter { it.kind == AudioSource.KIND_DESKTOP || it.kind == AudioSource.KIND_APP && it.packageName != pkg }
+                .filter { it.kind == AudioSource.KIND_DESKTOP || it.kind == AudioSource.KIND_APP && it.packageName != pkg && it.id != ownId }
                 .map { it.id }
         }
+        strips.filterNotNull().forEach(::apply)
+        onSources()
+    }
+
+    /** What the scene on air takes out of the mix; both false when no scene decides. */
+    fun setSceneMutes(mic: Boolean, game: Boolean) {
+        if (sceneMic == mic && sceneGame == game) return
+        sceneMic = mic
+        sceneGame = game
         strips.filterNotNull().forEach(::apply)
         onSources()
     }
@@ -216,7 +229,7 @@ internal class AudioGraph(
             val pkg = pm.getPackagesForUid(uid)?.firstOrNull()
             val strip = settings.load(source(pkg?.let(::appId) ?: "uid:$uid", AudioSource.KIND_APP, slot).apply { packageName = pkg })
             if (pkg != null && pkg == focusPkg) settings.setMerged(pkg, false)
-            if (focusPkg != null && pkg != focusPkg) sessionMutes += strip.id
+            if (focusPkg != null && pkg != focusPkg && strip.id != ownId) sessionMutes += strip.id
             strips[slot] = strip
             open(slot, appRule(uid))
             if (captures[slot] == null) {
@@ -300,8 +313,15 @@ internal class AudioGraph(
 
     private fun apply(s: AudioSource) {
         Native.mixerGain(mixer, s.slot, s.volumeDb + s.boostDb)
-        Native.mixerMute(mixer, s.slot, s.muted || s.id in sessionMutes)
+        Native.mixerMute(mixer, s.slot, silenced(s))
         Native.mixerShape(mixer, s.slot, s.mono, s.balance)
+    }
+
+    private fun silenced(s: AudioSource) = s.muted || s.id in sessionMutes || when (s.kind) {
+        AudioSource.KIND_MIC -> sceneMic
+        AudioSource.KIND_DESKTOP -> sceneGame
+        AudioSource.KIND_APP -> sceneGame && s.id != ownId
+        else -> false
     }
 
     private fun applyMaster() = Native.mixerMaster(mixer, masterStrip.volumeDb + masterStrip.boostDb)

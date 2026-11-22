@@ -14,6 +14,7 @@ import org.yasvara.rekam.core.EncoderPlan
 import org.yasvara.rekam.core.Screen
 import org.yasvara.rekam.core.Settings
 import org.yasvara.rekam.core.VideoCaps
+import org.yasvara.rekam.core.scene.Canvas
 
 /** The device side of [EncoderPlan.resolve]: the codecs Rekam uses and what they report. */
 internal object Caps {
@@ -63,5 +64,10 @@ internal object Caps {
         },
     )
 
-    fun plan(context: Context, s: Settings): EncoderPlan = EncoderPlan.resolve(s, screen(context), video(s.videoCodec))
+    /** [s] for the output [canvas] asks of this screen. */
+    fun plan(context: Context, s: Settings, canvas: Int): EncoderPlan {
+        val screen = screen(context)
+        val (w, h) = Canvas.orient(screen.width, screen.height, canvas)
+        return EncoderPlan.resolve(s, Screen(w, h, screen.refreshHz), video(s.videoCodec))
+    }
 }

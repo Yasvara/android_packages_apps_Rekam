@@ -18,8 +18,10 @@ import android.text.format.DateUtils
 import android.text.format.Formatter
 import android.util.Log
 import android.util.Size
+import kotlin.math.roundToInt
 import org.yasvara.rekam.R
 import org.yasvara.rekam.core.EncoderPlan
+import org.yasvara.rekam.core.Settings
 import org.yasvara.rekam.client.RekamClient
 import org.yasvara.rekam.engine.RekamService
 
@@ -129,8 +131,8 @@ internal class Notifications(private val context: Context) {
         PendingIntent.getService(context, request, Intent(action).setClass(context, RekamService::class.java), PendingIntent.FLAG_IMMUTABLE),
     ).build()
 
-    private fun controller() = PendingIntent.getActivity(
-        context, 5, Intent(context, StartSheetActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE,
+    private fun controller() = PendingIntent.getService(
+        context, 5, Intent(context, ControllerService::class.java), PendingIntent.FLAG_IMMUTABLE,
     )
 
     private fun view(uri: Uri) = PendingIntent.getActivity(
@@ -149,4 +151,16 @@ internal class Notifications(private val context: Context) {
         private const val THUMB_W = 1280
         private const val THUMB_H = 720
     }
+}
+
+/** What [EncoderPlan] resolved to, on one line. */
+internal fun EncoderPlan.summary(context: Context): String {
+    val video = if (videoCodec == Settings.VIDEO_AVC) "AVC" else "HEVC"
+    val rc = context.getString(when (rateControl) { Settings.RC_CBR -> R.string.rc_cbr; Settings.RC_QUALITY -> R.string.rc_quality; else -> R.string.rc_vbr })
+    val audio = when (audioCodec) {
+        Settings.AUDIO_OPUS -> "Opus ${audioBps / 1000} kbps"
+        Settings.AUDIO_FLAC -> "FLAC " + context.getString(R.string.lossless)
+        else -> "AAC ${audioBps / 1000} kbps"
+    }
+    return "$video · $width×$height · $fpsLabel fps · ${context.getString(R.string.mbps, (videoBps / 1_000_000.0).roundToInt())} $rc · $audio"
 }

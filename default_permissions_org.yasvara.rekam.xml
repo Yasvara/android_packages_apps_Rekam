@@ -7,5 +7,6 @@
     <exception package="org.yasvara.rekam">
         <permission name="android.permission.RECORD_AUDIO" fixed="false" />
         <permission name="android.permission.POST_NOTIFICATIONS" fixed="false" />
+        <permission name="android.permission.CAMERA" fixed="false" />
     </exception>
 </exceptions>

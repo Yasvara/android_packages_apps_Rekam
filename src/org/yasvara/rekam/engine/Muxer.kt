@@ -28,6 +28,14 @@ internal class Muxer(
     private val pause: PauseClock,
     private val grid: FrameGrid,
 ) {
+    /** A second consumer of every packet, on the encoders' threads; it must not block. */
+    interface Tap {
+        fun onFormat(track: Int, format: MediaFormat)
+        fun onPacket(track: Int, buf: ByteBuffer, offset: Int, size: Int, ptsUs: Long, key: Boolean)
+    }
+
+    @Volatile var tap: Tap? = null
+
     private class Held(val track: Int, val data: ByteBuffer, val ptsUs: Long, val key: Boolean)
 
     private val formats = arrayOfNulls<MediaFormat>(codecs.size)
@@ -44,6 +52,7 @@ internal class Muxer(
 
     fun setFormat(track: Int, format: MediaFormat) = synchronized(lock) {
         formats[track] = format
+        tap?.onFormat(track, format)
         if (handle == 0L && formats.all { it != null }) open()
     }
 
@@ -64,6 +73,7 @@ internal class Muxer(
             if (!key) return
             needKey = false
         }
+        tap?.onPacket(track, buf, info.offset, info.size, pts, key)
         val h = handle
         if (h != 0L) {
             if (Native.recorderWrite(h, track, buf, info.offset, info.size, pts, key) < 0) failed = true

@@ -52,13 +52,18 @@ internal class ScreenCapture(
      * frames on an even vsync grid instead of every display refresh, so dropping down to the
      * session rate never makes an uneven cadence.
      */
-    fun mirror(width: Int, height: Int, fps: Float, surface: Surface) {
+    fun mirror(width: Int, height: Int, fps: Float, surface: Surface?) {
         val dpi = context.resources.displayMetrics.densityDpi
         val config = VirtualDisplayConfig.Builder("Rekam", width, height, dpi)
             .setFlags(DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR)
-            .setSurface(surface)
             .setRequestedRefreshRate(fps)
+        if (surface != null) config.setSurface(surface)
         display = projection.createVirtualDisplay(config, null, handler)
+    }
+
+    /** Moves the running mirror to [surface]; null lets go of the current one and stops its work. */
+    fun setOutput(surface: Surface?) {
+        display?.surface = surface
     }
 
     /** Detaches the encoder first so its end-of-stream is the last frame. */
@@ -69,6 +74,19 @@ internal class ScreenCapture(
     }
 
     companion object {
+        /**
+         * A small mirror of the screen for the controller. Not on the projection: WM keeps one
+         * recording session, and a second display there would take it from the encoder's.
+         */
+        fun previewMirror(context: Context, width: Int, height: Int, fps: Int, surface: Surface): VirtualDisplay? =
+            context.getSystemService(DisplayManager::class.java).createVirtualDisplay(
+                VirtualDisplayConfig.Builder("RekamPreview", width, height, context.resources.displayMetrics.densityDpi)
+                    .setFlags(DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR)
+                    .setSurface(surface)
+                    .setRequestedRefreshRate(fps.toFloat())
+                    .build(),
+            )
+
         /** Top task of [pkg], or -1. */
         fun taskOf(pkg: String): Int = runCatching {
             ActivityTaskManager.getService().getTasks(20, false, true, -1)

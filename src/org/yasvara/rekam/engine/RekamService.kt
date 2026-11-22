@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.hardware.display.VirtualDisplay
 import android.net.Uri
 import android.os.Binder
 import android.os.Handler
@@ -19,14 +20,20 @@ import android.os.SharedMemory
 import android.os.SystemClock
 import android.system.OsConstants
 import android.util.Log
+import android.view.Surface
 import org.yasvara.rekam.AudioSource
 import org.yasvara.rekam.IRekam
 import org.yasvara.rekam.IRekamCallback
 import org.yasvara.rekam.RecordRequest
 import org.yasvara.rekam.RekamState
 import org.yasvara.rekam.client.RekamClient
+import org.yasvara.rekam.client.settings
+import org.yasvara.rekam.core.InterfaceSettings
 import org.yasvara.rekam.core.MeterReader
+import org.yasvara.rekam.core.scene.Canvas
+import org.yasvara.rekam.core.scene.Collection
 import org.yasvara.rekam.ui.Notifications
+import org.yasvara.rekam.ui.summary
 
 /**
  * The engine (process `:engine`). Exists while recording, or while a client is bound; foreground
@@ -40,6 +47,7 @@ class RekamService : Service() {
     private lateinit var storage: Storage
     private lateinit var notifications: Notifications
     private lateinit var settings: MixerSettings
+    private lateinit var sceneStore: SceneStore
     private val callbacks = RemoteCallbackList<IRekamCallback>()
     private val meters: SharedMemory = SharedMemory.create("rekam-meters", MeterReader.bytes(AudioGraph.SLOTS))
     private val page = meters.mapReadWrite().also { meters.setProtect(OsConstants.PROT_READ) }
@@ -47,6 +55,8 @@ class RekamService : Service() {
     /** UIs that keep the graph running, by their client token. */
     private val watchers = HashMap<IBinder, IBinder.DeathRecipient>()
     private var session: Session? = null
+    private var preview: Preview? = null
+    private var idleMirror: VirtualDisplay? = null
     /** Set before a session is posted to `rk-ctl`, cleared when it ends: keeps the service alive. */
     @Volatile private var busy = false
     @Volatile private var state = RekamState()
@@ -57,6 +67,7 @@ class RekamService : Service() {
         storage = Storage(this)
         notifications = Notifications(this)
         settings = MixerSettings(this)
+        sceneStore = SceneStore(this)
         ctl.post {
             publish(RekamState())
             // A previous engine may have died mid-recording.
@@ -81,6 +92,7 @@ class RekamService : Service() {
 
     override fun onDestroy() {
         ctl.post {
+            clearPreview()
             session?.stop()
             graph?.stop()
             graph = null
@@ -93,25 +105,41 @@ class RekamService : Service() {
         if (busy) return
         busy = true
         val request = settings.complete(r)
+        val saved = if (r.useLast) sceneStore.current.target else null
+        val pkg = Canvas.startTarget(r.packageName, saved)
+        if (pkg != r.packageName) {
+            request.packageName = pkg
+            request.taskId = -1
+        }
+        val stream = if (r.stream) settings.streamTarget().takeIf { it.usable } else null
         // Foreground before any capture: a binder-started session promotes itself too.
         startForegroundService(Intent(this, RekamService::class.java))
         // Mic/Aux can be unmuted at any point of a recording: the microphone type is always held
         // when the permission is.
         val micAllowed = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        val types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
+        val base = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
             if (micAllowed) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
-        startForeground(Notifications.RECORDING, notifications.recording(0L, false, 0L, request.packageName), types)
+        val first = notifications.recording(0L, false, 0L, request.packageName)
+        // A scene can show the camera at any time. The system may refuse that type from here; the
+        // recording goes on without it, and only a camera layer stays empty.
+        val cameraAllowed = checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED &&
+            runCatching { startForeground(Notifications.RECORDING, first, base or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA) }.isSuccess
+        if (!cameraAllowed) startForeground(Notifications.RECORDING, first, base)
+        val types = if (cameraAllowed) base or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA else base
         ctl.post {
             if (session != null) return@post
             settings.setLast(request)
             publish(RekamState().apply { phase = RekamState.STARTING; target = request.packageName })
             val g = graph()
             g.setMicOpen(request.mic && micAllowed)
-            val s = Session(this, request, g, storage, ctl, ::finished)
+            val s = Session(this, request, g, storage, ctl, sceneStore.current, stream, { ctl.post { session?.let { publish(recordingState(it)) } } }, ::finished)
             session = s
             Engine.liveUri = null
             if (s.start()) {
                 Engine.liveUri = s.uri
+                routePreview()
+                publishTimer(s.sinceMs())
+                publishCaptureRule()
                 publish(recordingState(s))
                 startForeground(Notifications.RECORDING, notifications.recording(s.sinceMs(), false, 0L, request.packageName), types)
                 ctl.postAtTime(::tick, TICK_TOKEN, SystemClock.uptimeMillis() + TICK_MS)
@@ -128,6 +156,7 @@ class RekamService : Service() {
     private fun setPaused(paused: Boolean) {
         val s = session ?: return
         s.setPaused(paused)
+        publishTimer(if (paused) -maxOf(s.recordedMs(), 1L) else s.sinceMs())
         publish(recordingState(s))
         notifications.update(notifications.recording(s.sinceMs(), s.paused, s.recordedMs(), s.target))
     }
@@ -136,6 +165,9 @@ class RekamService : Service() {
         if (session !== s) return
         session = null
         busy = false
+        routePreview()
+        publishTimer(0L)
+        publishCaptureRule()
         Engine.liveUri = null
         ctl.removeCallbacksAndMessages(TICK_TOKEN)
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -156,6 +188,20 @@ class RekamService : Service() {
         ctl.postAtTime(::tick, TICK_TOKEN, SystemClock.uptimeMillis() + TICK_MS)
     }
 
+    /**
+     * Whether controls may show in captures. A recording of one app can't contain them, so they stay
+     * visible to mirrors like scrcpy; otherwise only the user's setting lets them through.
+     */
+    private fun publishCaptureRule() {
+        val show = settings.interfaceSettings().showInCapture || (session?.taskId ?: -1) >= 0
+        runCatching { android.provider.Settings.Global.putInt(contentResolver, InterfaceSettings.SHOW_IN_CAPTURE_SETTING, if (show) 1 else 0) }
+    }
+
+    /** For the status bar's chip: a chronometer base, minus the frozen time while paused, or 0. */
+    private fun publishTimer(value: Long) {
+        runCatching { android.provider.Settings.Global.putLong(contentResolver, TIMER_SETTING, value) }.onFailure { Log.w(TAG, "timer", it) }
+    }
+
     private fun recordingState(s: Session): RekamState {
         val st = s.stats()
         return RekamState().apply {
@@ -167,7 +213,44 @@ class RekamService : Service() {
             durationUs = st[1]
             dropped = st[2]
             target = s.target
+            taskId = s.taskId
+            planWidth = s.outputWidth
+            planHeight = s.outputHeight
+            s.describeStream(this)
         }
+    }
+
+    private fun setPreview(token: IBinder, surface: Surface?, width: Int, height: Int) {
+        clearPreview()
+        if (surface == null) return
+        val death = IBinder.DeathRecipient { ctl.post { if (preview?.token === token) clearPreview() } }
+        if (runCatching { token.linkToDeath(death, 0) }.isFailure) return
+        preview = Preview(token, death, surface, width, height)
+        routePreview()
+    }
+
+    /** A preview shows the session's program; with none, the screen as it is. */
+    private fun routePreview() {
+        idleMirror?.release()
+        idleMirror = null
+        val p = preview ?: return
+        val s = session
+        val fps = settings.interfaceSettings().previewFps
+        if (s != null) {
+            s.setPreview(p.surface, p.width, p.height, fps)
+        } else {
+            idleMirror = runCatching { ScreenCapture.previewMirror(this, p.width, p.height, fps, p.surface) }
+                .onFailure { Log.w(TAG, "preview", it) }.getOrNull()
+        }
+    }
+
+    private fun clearPreview() {
+        val p = preview ?: return
+        preview = null
+        idleMirror?.release()
+        idleMirror = null
+        session?.setPreview(null, 0, 0)
+        runCatching { p.token.unlinkToDeath(p.death, 0) }
     }
 
     /** The running graph, started if needed. */
@@ -214,7 +297,21 @@ class RekamService : Service() {
 
     private fun publish(s: RekamState) {
         s.sources = graph?.sources?.toTypedArray() ?: emptyArray()
-        s.last = settings.last()
+        val last = settings.last()
+        s.last = last
+        runCatching { Caps.plan(this, last.settings(), sceneStore.current.canvas) }.getOrNull()?.let { plan ->
+            s.planSummary = plan.summary(this)
+            s.planBytesPerSecond = (plan.videoBps + plan.audioBps) / 8L
+        }
+        s.sceneRevision = sceneStore.revision
+        s.liveScene = sceneStore.current.liveId
+        val target = settings.streamTarget()
+        s.streamUrl = target.url
+        s.streamKeySet = target.key.isNotEmpty()
+        s.streamTargetKbps = target.kbps
+        s.streamShortSide = target.shortSide
+        s.streamFps = target.fps
+        s.interfaceSettings = settings.interfaceSettings().pack()
         state = s
         val n = callbacks.beginBroadcast()
         for (i in 0 until n) runCatching { callbacks.getBroadcastItem(i).onState(s) }
@@ -263,7 +360,65 @@ class RekamService : Service() {
             enforce()
             ctl.post { this@RekamService.setPaused(paused) }
         }
+
+        override fun setDefaults(request: RecordRequest) {
+            enforce()
+            ctl.post {
+                settings.setDefaults(request)
+                publish(state)
+            }
+        }
+
+        override fun setMic(open: Boolean) {
+            enforce()
+            ctl.post {
+                graph?.setMicOpen(open) ?: settings.setMuted(AudioGraph.ID_MIC, !open)
+                publish(state)
+            }
+        }
+
+        override fun setPreview(token: IBinder, surface: Surface?, width: Int, height: Int) {
+            enforce()
+            ctl.post { this@RekamService.setPreview(token, surface, width, height) }
+        }
+
+        override fun getScenes(): String {
+            enforce()
+            return sceneStore.current.encode()
+        }
+
+        override fun setScenes(document: String) {
+            enforce()
+            ctl.post {
+                if (sceneStore.set(Collection.decode(document))) {
+                    session?.setScenes(sceneStore.current)
+                    SceneMedia.collect(this@RekamService, sceneStore.current)
+                    publish(state)
+                }
+            }
+        }
+
+        override fun setInterface(packed: Int) {
+            enforce()
+            ctl.post {
+                val fps = settings.interfaceSettings().previewFps
+                settings.setInterface(packed)
+                publishCaptureRule()
+                if (settings.interfaceSettings().previewFps != fps) routePreview()
+                publish(state)
+            }
+        }
+
+        override fun setStreamTarget(url: String, key: String?, kbps: Int, shortSide: Int, fps: Int) {
+            enforce()
+            ctl.post {
+                settings.setStreamTarget(url, key, kbps, shortSide, fps)
+                publish(state)
+            }
+        }
     }
+
+    private class Preview(val token: IBinder, val death: IBinder.DeathRecipient, val surface: Surface, val width: Int, val height: Int)
 
     companion object {
         private const val TAG = "Rekam"
@@ -272,6 +427,7 @@ class RekamService : Service() {
         const val ACTION_RESUME = "org.yasvara.rekam.RESUME"
         const val ACTION_DELETE = "org.yasvara.rekam.DELETE"
         private const val TICK_MS = 1000L
+        private const val TIMER_SETTING = "rekam_timer"
         private val TICK_TOKEN = Any()
     }
 }

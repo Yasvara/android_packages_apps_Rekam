@@ -13,6 +13,7 @@ import android.os.IBinder
 import android.os.RemoteException
 import android.os.SharedMemory
 import android.util.Log
+import android.view.Surface
 import java.nio.ByteBuffer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,8 +23,10 @@ import org.yasvara.rekam.IRekam
 import org.yasvara.rekam.IRekamCallback
 import org.yasvara.rekam.RecordRequest
 import org.yasvara.rekam.RekamState
+import org.yasvara.rekam.core.InterfaceSettings
 import org.yasvara.rekam.core.MeterReader
 import org.yasvara.rekam.core.Settings
+import org.yasvara.rekam.core.scene.Collection
 
 /**
  * The only way other apps talk to Rekam: binds the engine, mirrors its state, forwards commands.
@@ -39,6 +42,9 @@ class RekamClient(private val context: Context) {
     /** Identifies this client's audio watch; dies with the process. */
     private val watchToken = Binder()
     private var watching = false
+    private var previewSurface: Surface? = null
+    private var previewW = 0
+    private var previewH = 0
     private var meterMemory: SharedMemory? = null
     private var meterPage: ByteBuffer? = null
 
@@ -56,6 +62,7 @@ class RekamClient(private val context: Context) {
                 s.registerCallback(callback)
                 _state.value = s.state
                 if (watching) s.watchAudio(watchToken, true)
+                previewSurface?.let { s.setPreview(watchToken, it, previewW, previewH) }
             }
         }
 
@@ -104,6 +111,37 @@ class RekamClient(private val context: Context) {
 
     fun setPaused(paused: Boolean) {
         service?.let { s -> call { s.setPaused(paused) } }
+    }
+
+    fun setDefaults(settings: Settings) {
+        service?.let { s -> call { s.setDefaults(settings.request()) } }
+    }
+
+    fun setMic(open: Boolean) {
+        service?.let { s -> call { s.setMic(open) } }
+    }
+
+    /** Shows what is being recorded in [surface], or the screen when nothing is; null ends it. */
+    fun setPreview(surface: Surface?, width: Int = 0, height: Int = 0) {
+        previewSurface = surface
+        previewW = width
+        previewH = height
+        service?.let { s -> call { s.setPreview(watchToken, surface, width, height) } }
+    }
+
+    /** The scenes as the engine holds them; null while not connected. Blocks on the engine. */
+    fun scenes(): Collection? = service?.let { s -> runCatching { Collection.decode(s.scenes) }.getOrNull() }
+
+    fun setScenes(c: Collection) {
+        service?.let { s -> call { s.setScenes(c.encode()) } }
+    }
+
+    fun setInterface(s: InterfaceSettings) {
+        service?.let { b -> call { b.setInterface(s.pack()) } }
+    }
+
+    fun setStreamTarget(url: String, key: String?, kbps: Int, shortSide: Int, fps: Int) {
+        service?.let { s -> call { s.setStreamTarget(url, key, kbps, shortSide, fps) } }
     }
 
     /** Keeps the engine's audio graph running for this client's meters and strips. */

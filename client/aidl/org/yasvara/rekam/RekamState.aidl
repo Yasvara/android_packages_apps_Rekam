@@ -14,6 +14,12 @@ parcelable RekamState {
     const int RECORDING = 2;
     const int STOPPING = 3;
 
+    const int STREAM_OFF = 0;
+    const int STREAM_CONNECTING = 1;
+    const int STREAM_LIVE = 2;
+    const int STREAM_RECONNECTING = 3;
+    const int STREAM_FAILED = 4;
+
     int phase = IDLE;
     /**
      * elapsedRealtime base of the recorded time: while running, recorded = now - sinceMs (pauses
@@ -35,4 +41,29 @@ parcelable RekamState {
     AudioSource[] sources;
     /** The settings Start and the tile use next. */
     @nullable RecordRequest last;
+    /** Task being recorded, -1 for the entire screen. */
+    int taskId = -1;
+    /** What [last] resolves to on this device, for display. */
+    @nullable String planSummary;
+    /** What [last] writes, for an estimate of the time left. */
+    long planBytesPerSecond;
+    /** Changes with the scene collection: read it again with getScenes(). */
+    int sceneRevision;
+    /** The scene on air, or the one a recording starts on. */
+    @nullable String liveScene;
+    int streamPhase = STREAM_OFF;
+    int streamKbps;
+    long streamDropped;
+    @nullable String streamError;
+    /** The saved target; the key itself never leaves the engine. */
+    @nullable String streamUrl;
+    boolean streamKeySet;
+    int streamTargetKbps;
+    int streamShortSide;
+    int streamFps;
+    /** org.yasvara.rekam.core.InterfaceSettings, packed. */
+    int interfaceSettings;
+    /** The output of the recording under way; 0 otherwise. */
+    int planWidth;
+    int planHeight;
 }

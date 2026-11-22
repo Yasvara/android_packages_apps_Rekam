@@ -30,4 +30,6 @@ parcelable RecordRequest {
     int keyframeMs = 2000;
     int audioCodec;
     int audioKbps = 256;
+    /** Also publish to the saved stream target, with the settings a stream needs. */
+    boolean stream;
 }

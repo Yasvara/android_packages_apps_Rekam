@@ -58,7 +58,7 @@ internal class ScreenCapture(
             .setFlags(DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR)
             .setRequestedRefreshRate(fps)
         if (surface != null) config.setSurface(surface)
-        display = projection.createVirtualDisplay(config, null, handler)
+        display = projection.createVirtualDisplay(config.build(), null, handler)
     }
 
     /** Moves the running mirror to [surface]; null lets go of the current one and stops its work. */
